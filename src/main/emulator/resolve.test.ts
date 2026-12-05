@@ -7,6 +7,7 @@ import { type DesktopConfig, LaunchError } from "../../shared/types.ts";
 import { testConfig } from "../../test/config.ts";
 import { STANDALONE_EMULATORS, toEmulatorMappings } from "./standalone.ts";
 import {
+  choiceFor,
   findPreferredCores,
   applyCorePreference,
   applyTokens,
@@ -1335,4 +1336,121 @@ test("emulatorPinsStateFile answers whether the name is the launch's to give", (
   assert.ok(emulatorPinsStateFile(config, "snes"));
   assert.equal(emulatorPinsStateFile(config, "n64"), false);
   assert.equal(emulatorPinsStateFile(config, "gba"), false);
+});
+
+test("choiceFor reads a pick, and ignores one it cannot honour", () => {
+  const pick = (value: unknown, slug = "snes") =>
+    choiceFor(
+      testConfig({ platformEmulators: { [slug]: value } as never }),
+      slug,
+    );
+  assert.deepEqual(pick({ kind: "retroarch", core: "snes9x" }), {
+    kind: "retroarch",
+    core: "snes9x",
+  });
+  assert.deepEqual(pick({ kind: "standalone", emulatorId: "pcsx2" }, "ps2"), {
+    kind: "standalone",
+    emulatorId: "pcsx2",
+  });
+  // A core name that could leave the cores directory reads as no pick.
+  assert.equal(pick({ kind: "retroarch", core: "../../bin/sh" }), null);
+  // An emulator that does not serve the platform reads as no pick.
+  assert.equal(pick({ kind: "standalone", emulatorId: "pcsx2" }, "snes"), null);
+  assert.equal(pick({ kind: "standalone", emulatorId: "dolphin" }, "ps2"), null);
+  assert.equal(pick({ kind: "mystery" }), null);
+  assert.equal(pick("snes9x"), null);
+  assert.equal(pick(null), null);
+});
+
+test("choiceFor tolerates a hand-edited table and matches slugs by case", () => {
+  for (const table of [null, [], "nope", 4]) {
+    assert.equal(
+      choiceFor(testConfig({ platformEmulators: table as never }), "snes"),
+      null,
+    );
+  }
+  const config = testConfig({
+    platformEmulators: { SNES: { kind: "retroarch", core: "bsnes" } },
+  });
+  assert.equal(choiceFor(config, "snes")?.kind, "retroarch");
+  assert.equal(choiceFor(config, "n64"), null);
+});
+
+test("a picked core leads the preferred cores, without repeating itself", () => {
+  const config = testConfig({
+    preferredCores: { snes: ["snes9x", "bsnes"] },
+    platformEmulators: { snes: { kind: "retroarch", core: "bsnes" } },
+  });
+  assert.deepEqual(findPreferredCores(config, "snes"), ["bsnes", "snes9x"]);
+  assert.deepEqual(applyCorePreference(config, "snes", ["snes9x", "mesen_s"]), [
+    "bsnes",
+    "snes9x",
+    "mesen_s",
+  ]);
+});
+
+test("a pick of RetroArch runs the built-in launch past a catch-all row", () => {
+  const { root, binary } = fakeInstall(["bsnes"]);
+  const wildcard = join(root, "other-emulator");
+  writeFileSync(wildcard, "");
+  const config = testConfig({
+    retroarchPath: binary,
+    retroarchCoresPath: root,
+    emulators: [{ platformSlug: "*", command: wildcard, args: ["{rom}"] }],
+    platformEmulators: { snes: { kind: "retroarch", core: "bsnes" } },
+  });
+
+  assert.ok(usesBuiltInRetroArch(config, "snes"));
+  assert.ok(hasPlatformSpecificEmulator(config, "snes"));
+  const launch = resolveLaunch({
+    config,
+    platformSlug: "snes",
+    cores: applyCorePreference(config, "snes", ["snes9x"]),
+    romPath: "/cache/game.sfc",
+    savePaths: null,
+  });
+  assert.equal(launch.builtIn, true);
+  assert.equal(launch.core, "bsnes");
+
+  // A platform with no pick still goes to the catch-all row.
+  assert.equal(usesBuiltInRetroArch(config, "n64"), false);
+});
+
+test("a row written by hand for the platform outranks a pick", () => {
+  const { root, binary } = fakeInstall(["bsnes"]);
+  const own = join(root, "own-snes");
+  writeFileSync(own, "");
+  const config = testConfig({
+    retroarchPath: binary,
+    retroarchCoresPath: root,
+    emulators: [{ platformSlug: "snes", command: own, args: ["{rom}"] }],
+    platformEmulators: { snes: { kind: "retroarch", core: "bsnes" } },
+  });
+  const launch = resolveLaunch({
+    config,
+    platformSlug: "snes",
+    cores: ["bsnes"],
+    romPath: "/cache/game.sfc",
+    savePaths: null,
+  });
+  assert.equal(launch.command, own);
+  assert.equal(launch.builtIn, false);
+});
+
+test("a pick of a standalone emulator that is not installed does not fail the launch", () => {
+  const { root, binary } = fakeInstall(["play"]);
+  const config = testConfig({
+    retroarchPath: binary,
+    retroarchCoresPath: root,
+    platformEmulators: { ps2: { kind: "standalone", emulatorId: "pcsx2" } },
+  });
+  // Nothing detected on this machine: the launch carries on as it would on Auto.
+  const launch = resolveLaunch({
+    config,
+    platformSlug: "ps2",
+    cores: ["play"],
+    romPath: "/cache/game.chd",
+    savePaths: null,
+  });
+  assert.equal(launch.core, "play");
 });
