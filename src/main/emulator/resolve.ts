@@ -5,11 +5,12 @@ import {
   type DesktopConfig,
   type EmulatorMapping,
   LaunchError,
+  type PlatformEmulatorChoice,
 } from "../../shared/types.ts";
 import { type BiosPaths, resolveBiosPaths } from "../firmware/paths.ts";
 import { type SavePaths } from "../saves/paths.ts";
 import { knownStandaloneId } from "../standalone/data.ts";
-import { detectedMappingFor } from "./standalone.ts";
+import { detectedMappingFor, emulatorForPlatform } from "./standalone.ts";
 
 /** Fallback row applied to any platform without its own mapping. */
 const WILDCARD_SLUG = "*";
@@ -159,6 +160,48 @@ function detectedFor(
   );
 }
 
+/**
+ * What the user picked for this platform on the settings page, if it is still
+ * a pick the shell can honour.
+ *
+ * The config is hand-editable JSON, so the shape is checked rather than
+ * trusted, and a pick that no longer makes sense reads as no pick at all: a
+ * core name that fails isSafeCoreName, or a standalone emulator that does not
+ * serve this platform. Treating those as "Auto" keeps one bad entry from
+ * costing a launch.
+ */
+export function choiceFor(
+  config: DesktopConfig,
+  platformSlug: string,
+): PlatformEmulatorChoice | null {
+  const table: unknown = config.platformEmulators;
+  if (typeof table !== "object" || table === null || Array.isArray(table)) {
+    return null;
+  }
+  const wanted = platformSlug.toLowerCase();
+  for (const [slug, value] of Object.entries(table)) {
+    if (slug.toLowerCase() !== wanted) continue;
+    if (typeof value !== "object" || value === null) return null;
+    const pick = value as Record<string, unknown>;
+    if (
+      pick.kind === "retroarch" &&
+      typeof pick.core === "string" &&
+      isSafeCoreName(pick.core)
+    ) {
+      return { kind: "retroarch", core: pick.core };
+    }
+    if (
+      pick.kind === "standalone" &&
+      typeof pick.emulatorId === "string" &&
+      emulatorForPlatform(wanted) === pick.emulatorId
+    ) {
+      return { kind: "standalone", emulatorId: pick.emulatorId };
+    }
+    return null;
+  }
+  return null;
+}
+
 function findMapping(
   config: DesktopConfig,
   platformSlug: string,
@@ -167,6 +210,21 @@ function findMapping(
     (entry) => entry.platformSlug.toLowerCase() === platformSlug.toLowerCase(),
   );
   if (exact) return exact;
+
+  // A pick from the settings page sits below a hand-written row, which is the
+  // more deliberate of the two, and above detection and the wildcard.
+  const choice = choiceFor(config, platformSlug);
+  // RetroArch picked: no mapping at all, so the built-in launch runs. That is
+  // also what skips a detected PCSX2 and a catch-all `*` row.
+  if (choice?.kind === "retroarch") return null;
+  if (choice?.kind === "standalone") {
+    // Used even with useDetectedEmulators off, since this is the user asking for
+    // it by name. Not installed falls through to the order below rather than
+    // failing here, so the platform still launches and the settings page can say
+    // the pick is waiting on an install.
+    const picked = detectedFor(config, platformSlug);
+    if (picked) return picked;
+  }
 
   // A standalone emulator sitting in its usual place, between the user's own
   // rows and the wildcard. It loses to anything written by hand, so configuring
@@ -205,6 +263,13 @@ export function hasPlatformSpecificEmulator(
   const wanted = platformSlug.toLowerCase();
   if (config.emulators.some((row) => row.platformSlug.toLowerCase() === wanted))
     return true;
+  const choice = choiceFor(config, platformSlug);
+  // A pick of RetroArch is a considered answer for this platform, so nothing
+  // should offer to fetch a standalone emulator the user passed over.
+  if (choice?.kind === "retroarch") return true;
+  if (choice?.kind === "standalone" && detectedFor(config, platformSlug)) {
+    return true;
+  }
   if (!config.useDetectedEmulators) return false;
   return detectedFor(config, platformSlug) !== null;
 }
@@ -394,23 +459,25 @@ export function findPreferredCores(
   config: DesktopConfig,
   platformSlug: string,
 ): string[] {
+  // A core picked on the settings page leads, ahead of the hand-written list.
+  const choice = choiceFor(config, platformSlug);
+  const picked = choice?.kind === "retroarch" ? [choice.core] : [];
+  // De-duplicated here rather than at one caller: the install plan reads this
+  // list directly, and a name repeated by hand would become the same download
+  // attempted twice.
+  return [...new Set([...picked, ...listedCores(config, platformSlug)])];
+}
+
+function listedCores(config: DesktopConfig, platformSlug: string): string[] {
   const table: unknown = config.preferredCores;
   if (typeof table !== "object" || table === null) return [];
   const wanted = platformSlug.toLowerCase();
   for (const [slug, cores] of Object.entries(table)) {
     if (slug.toLowerCase() !== wanted) continue;
     if (!Array.isArray(cores)) return [];
-    // De-duplicated here rather than at one caller: the install plan reads this
-    // list directly, and a name repeated by hand would become the same download
-    // attempted twice.
-    return [
-      ...new Set(
-        cores.filter(
-          (core): core is string =>
-            typeof core === "string" && isSafeCoreName(core),
-        ),
-      ),
-    ];
+    return cores.filter(
+      (core): core is string => typeof core === "string" && isSafeCoreName(core),
+    );
   }
   return [];
 }

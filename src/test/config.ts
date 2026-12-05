@@ -24,6 +24,7 @@ export function testConfig(patch: Partial<DesktopConfig> = {}): DesktopConfig {
     offerStandaloneInstall: false,
     emulatorsBasePath: null,
     emulators: [],
+    platformEmulators: {},
     standaloneDataPaths: {},
     cachePath: null,
     // Off and unset by default: the mirror reaches the network and the
