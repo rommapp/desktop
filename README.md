@@ -1,5 +1,9 @@
 # RomM Desktop
 
+> [!WARNING]
+> This project is no longer maintained, try
+> [RomP](https://github.com/RompEmu/RomP) instead.
+
 A desktop shell for [RomM](https://github.com/rommapp/romm) that runs your
 server's own web interface in a native window and launches games in a locally
 installed emulator instead of an in-browser core.
