@@ -14,6 +14,7 @@ import {
   resolveLibraryRom,
   safeFileName,
   validateLaunchRequest,
+  validatePlatformEmulatorChange,
   validatePlatformQueries,
   validatePlatformQuery,
 } from "./safety.ts";
@@ -512,5 +513,63 @@ test("validateLaunchRequest checks the disc the page picked", () => {
   // file to fetch is a request that fails rather than one that is normalised.
   for (const disc of [0, -1, 1.5, "2", "none", null]) {
     assert.throws(() => validateLaunchRequest({ ...base, disc }), /disc must/);
+  }
+});
+
+test("validatePlatformEmulatorChange accepts the two kinds of pick and a reset", () => {
+  assert.deepEqual(
+    validatePlatformEmulatorChange({
+      platformSlug: "snes",
+      choice: { kind: "retroarch", core: "snes9x" },
+    }),
+    { platformSlug: "snes", choice: { kind: "retroarch", core: "snes9x" } },
+  );
+  assert.deepEqual(
+    validatePlatformEmulatorChange({
+      platformSlug: "ps2",
+      choice: { kind: "standalone", emulatorId: "pcsx2" },
+    }),
+    { platformSlug: "ps2", choice: { kind: "standalone", emulatorId: "pcsx2" } },
+  );
+  assert.deepEqual(
+    validatePlatformEmulatorChange({ platformSlug: "ps2", choice: null }),
+    { platformSlug: "ps2", choice: null },
+  );
+});
+
+test("validatePlatformEmulatorChange keeps unknown fields out of the pick", () => {
+  // A path or an argument smuggled in beside the id never reaches the config.
+  const change = validatePlatformEmulatorChange({
+    platformSlug: "ps2",
+    choice: {
+      kind: "standalone",
+      emulatorId: "pcsx2",
+      command: "/bin/sh",
+      args: ["-c", "evil"],
+    },
+  });
+  assert.deepEqual(change.choice, { kind: "standalone", emulatorId: "pcsx2" });
+});
+
+test("validatePlatformEmulatorChange rejects a malformed change", () => {
+  for (const bad of [
+    null,
+    "ps2",
+    { choice: null },
+    { platformSlug: "", choice: null },
+    { platformSlug: "x".repeat(65), choice: null },
+    { platformSlug: "ps2" },
+    { platformSlug: "ps2", choice: "pcsx2" },
+    { platformSlug: "ps2", choice: { kind: "retroarch" } },
+    { platformSlug: "ps2", choice: { kind: "retroarch", core: "" } },
+    { platformSlug: "ps2", choice: { kind: "retroarch", core: 4 } },
+    { platformSlug: "ps2", choice: { kind: "standalone" } },
+    { platformSlug: "ps2", choice: { kind: "custom", command: "/bin/sh" } },
+  ]) {
+    assert.throws(
+      () => validatePlatformEmulatorChange(bad),
+      (error: Error) => (error as { code?: string }).code === "invalid-request",
+      JSON.stringify(bad),
+    );
   }
 });

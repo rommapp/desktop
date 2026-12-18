@@ -25,6 +25,7 @@ function emptyConfig(): DesktopConfig {
     preferredCores: {},
     emulatorsBasePath: null,
     emulators: [],
+    platformEmulators: {},
     standaloneDataPaths: {},
     cachePath: null,
     biosPath: null,

@@ -3,7 +3,15 @@ import { replyWith } from "../shared/ipc.ts";
 import { ensureConfigFile } from "./config.ts";
 import { type Launcher } from "./launcher.ts";
 import {
+  chooseFolder,
+  getEmulatorOverview,
+  locateRetroArch,
+  rescanEmulators,
+  setPlatformEmulator,
+} from "./emulator/settings.ts";
+import {
   validateLaunchRequest,
+  validatePlatformEmulatorChange,
   validatePlatformQueries,
   validatePlatformQuery,
 } from "./safety.ts";
@@ -45,6 +53,36 @@ export function registerIpc(launcher: Launcher): void {
     replyWith(() =>
       launcher.getPlatformSupportAll(validatePlatformQueries(raw)),
     ),
+  );
+
+  ipcMain.handle("romm:emulator-overview", (_event, raw: unknown) =>
+    replyWith(() => getEmulatorOverview(validatePlatformQueries(raw))),
+  );
+
+  // The slug and the choice arrive as two arguments on the bridge and are
+  // checked as one shape here.
+  ipcMain.handle(
+    "romm:set-platform-emulator",
+    (_event, platformSlug: unknown, choice: unknown) =>
+      replyWith(() =>
+        setPlatformEmulator(
+          validatePlatformEmulatorChange({ platformSlug, choice }),
+        ),
+      ),
+  );
+
+  ipcMain.handle("romm:rescan-emulators", () =>
+    replyWith(() => rescanEmulators()),
+  );
+
+  ipcMain.handle("romm:locate-retroarch", (event) =>
+    replyWith(() =>
+      locateRetroArch(BrowserWindow.fromWebContents(event.sender)),
+    ),
+  );
+
+  ipcMain.handle("romm:choose-emulator-folder", (event) =>
+    replyWith(() => chooseFolder(BrowserWindow.fromWebContents(event.sender))),
   );
 
   ipcMain.handle("romm:open-settings", () =>

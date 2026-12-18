@@ -9,6 +9,7 @@ import {
   LaunchError,
   type LaunchRequest,
   MAX_PLATFORM_QUERIES,
+  type PlatformEmulatorChoice,
   type PlatformSupportQuery,
 } from "../shared/types.ts";
 
@@ -325,6 +326,62 @@ export function validatePlatformQueries(
   // Array.from rather than map, which skips holes: a sparse array would reach
   // the launcher with an unvalidated undefined in it.
   return Array.from(value, (query) => validatePlatformQuery(query));
+}
+
+/** A pick from the settings page, as the renderer sends it. */
+export interface PlatformEmulatorChange {
+  platformSlug: string;
+  /** Null puts the platform back on Auto. */
+  choice: PlatformEmulatorChoice | null;
+}
+
+/**
+ * Check a pick's shape. Whether the core name is safe to use, and whether the
+ * emulator serves the platform, are decided where the pick is stored and read:
+ * a core name ends up in a path and has to pass the same alphabet gate the
+ * launch applies, which this module cannot import without a cycle.
+ */
+export function validatePlatformEmulatorChange(
+  value: unknown,
+): PlatformEmulatorChange {
+  if (typeof value !== "object" || value === null) {
+    throw new LaunchError("invalid-request", "Change must be an object.");
+  }
+  const candidate = value as Record<string, unknown>;
+  const platformSlug = candidate.platformSlug;
+  if (
+    typeof platformSlug !== "string" ||
+    platformSlug.length === 0 ||
+    platformSlug.length > 64
+  ) {
+    throw new LaunchError("invalid-request", "platformSlug is required.");
+  }
+  const choice = candidate.choice;
+  if (choice === null) return { platformSlug, choice: null };
+  if (typeof choice !== "object") {
+    throw new LaunchError("invalid-request", "choice must be an object or null.");
+  }
+  const pick = choice as Record<string, unknown>;
+  if (
+    pick.kind === "retroarch" &&
+    typeof pick.core === "string" &&
+    pick.core.length > 0 &&
+    pick.core.length <= 128
+  ) {
+    return { platformSlug, choice: { kind: "retroarch", core: pick.core } };
+  }
+  if (
+    pick.kind === "standalone" &&
+    typeof pick.emulatorId === "string" &&
+    pick.emulatorId.length > 0 &&
+    pick.emulatorId.length <= 64
+  ) {
+    return {
+      platformSlug,
+      choice: { kind: "standalone", emulatorId: pick.emulatorId },
+    };
+  }
+  throw new LaunchError("invalid-request", "choice is not a known kind.");
 }
 
 /**

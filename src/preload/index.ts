@@ -7,9 +7,11 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { IpcReply } from "../shared/ipc.ts";
 import type {
+  EmulatorOverview,
   LaunchRequest,
   LaunchResult,
   LaunchState,
+  PlatformEmulatorChoice,
   PlatformSupport,
   PlatformSupportQuery,
   RommNativeBridge,
@@ -35,6 +37,7 @@ const ALL_CAPABILITIES = {
   "state-restore": true,
   "play-sessions": true,
   "launch-fullscreen": true,
+  "emulator-settings": true,
 } satisfies Record<ShellCapability, true>;
 
 // Object.keys loses the key type, and the satisfies above is what makes this
@@ -94,6 +97,22 @@ const bridge: RommNativeBridge = {
   },
 
   openSettings: (): Promise<void> => invoke("romm:open-settings"),
+
+  getEmulatorOverview: (
+    queries: PlatformSupportQuery[],
+  ): Promise<EmulatorOverview> => invoke("romm:emulator-overview", queries),
+
+  setPlatformEmulator: (
+    platformSlug: string,
+    choice: PlatformEmulatorChoice | null,
+  ): Promise<void> => invoke("romm:set-platform-emulator", platformSlug, choice),
+
+  rescanEmulators: (): Promise<void> => invoke("romm:rescan-emulators"),
+
+  locateRetroArch: (): Promise<boolean> => invoke("romm:locate-retroarch"),
+
+  chooseEmulatorFolder: (): Promise<boolean> =>
+    invoke("romm:choose-emulator-folder"),
 };
 
 contextBridge.exposeInMainWorld("rommNative", bridge);

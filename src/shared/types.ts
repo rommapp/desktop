@@ -242,6 +242,26 @@ export interface EmulatorMapping {
   emulatorId?: string;
 }
 
+/**
+ * What the user picked to run one platform, on the settings page.
+ *
+ * Absent means "Auto": the shell decides, as it always has. Only an explicit
+ * pick is ever stored, so a platform left alone keeps following new installs.
+ *
+ * A pick names an emulator by id and never carries a path or an argument, so
+ * choosing one cannot put a command of the renderer's making in the config.
+ * It compiles into the same launch path as everything else: see `findMapping`
+ * in emulator/resolve.ts.
+ */
+export type PlatformEmulatorChoice =
+  /** The built-in RetroArch launch, preferring this libretro core. Skips a
+   *  detected standalone emulator and a `*` row for the platform. */
+  | { kind: "retroarch"; core: string }
+  /** A standalone emulator the shell knows ("pcsx2", "dolphin", ...), used even
+   *  with `useDetectedEmulators` off. Only valid for a platform that emulator
+   *  serves. */
+  | { kind: "standalone"; emulatorId: string };
+
 export interface DesktopConfig {
   /** Origin of the RomM server this shell is bound to, e.g. https://romm.lan. */
   serverUrl: string | null;
@@ -282,6 +302,10 @@ export interface DesktopConfig {
   emulatorsBasePath: string | null;
   /** Per-platform overrides, consulted before the RetroArch default. */
   emulators: EmulatorMapping[];
+  /** What the user picked for a platform on the settings page, keyed by
+   *  lower-case platform slug. A hand-written `emulators` row for the same
+   *  platform still wins, and the settings page says so. */
+  platformEmulators: Record<string, PlatformEmulatorChoice>;
   /** A standalone emulator's user folder, keyed by emulator id, for an install
    *  whose folder is neither the emulator's default nor marked portable. */
   standaloneDataPaths: Record<string, string>;
@@ -373,6 +397,78 @@ export interface DesktopConfig {
   trustedCertificates: string[];
 }
 
+/** Whether an option can be launched now. "downloadable" is a libretro core the
+ *  shell will fetch on the first launch. */
+export type EmulatorAvailability = "installed" | "downloadable" | "missing";
+
+/** One thing a platform could be launched with. */
+export interface EmulatorOption {
+  /** "retroarch:<core>" or "standalone:<emulator id>". Opaque to the renderer
+   *  apart from being stable and unique within one platform. */
+  id: string;
+  kind: "retroarch" | "standalone";
+  /** "RetroArch", or the standalone emulator's name. */
+  label: string;
+  /** The libretro core, for a "retroarch" option. */
+  core?: string;
+  /** The standalone emulator's id, for a "standalone" option. */
+  emulatorId?: string;
+  availability: EmulatorAvailability;
+}
+
+/** Who decided what a platform launches with. */
+export type EmulatorSource =
+  /** The shell's own order: a detected emulator, else RetroArch. */
+  | "auto"
+  /** The user picked it on the settings page. */
+  | "chosen"
+  /** A row the user wrote in the config file, which overrides a pick. */
+  | "config-row"
+  /** Nothing can launch this platform. */
+  | "none";
+
+export interface PlatformEmulatorOverview {
+  source: EmulatorSource;
+  /** What a launch would run right now, or null when nothing can launch it or
+   *  a config row runs something the shell cannot describe as an option. */
+  selected: EmulatorOption | null;
+  /** The label of the config row that runs this platform, for "config-row". */
+  rowLabel?: string;
+  /** The id of the option the user picked, even when it cannot run yet and the
+   *  launch is using something else in the meantime. */
+  chosen: string | null;
+  /** Everything the user may pick. Empty for a "config-row" platform. */
+  options: EmulatorOption[];
+  /** Why this is what runs, in English. For logs and support: a renderer builds
+   *  its own sentence in the user's language from the fields above. */
+  why: string;
+}
+
+/** One emulator this machine has, or does not. */
+export interface EmulatorStatus {
+  /** "retroarch", or a standalone emulator's id. */
+  id: string;
+  label: string;
+  found: boolean;
+  path: string | null;
+  /** Where it was found: inside the user's emulator folder, or in a standard
+   *  install location. Null when not found. */
+  how: "folder" | "standard" | null;
+  /** The platform slugs it serves. Empty for RetroArch, which serves the rest. */
+  platforms: string[];
+  /** RetroArch only: how many libretro cores are installed, when the cores
+   *  directory could be read. */
+  coreCount?: number;
+}
+
+export interface EmulatorOverview {
+  emulators: EmulatorStatus[];
+  /** Keyed by the platform slug the renderer asked about. */
+  platforms: Record<string, PlatformEmulatorOverview>;
+  /** Whether "choose an emulator folder" does anything on this system. */
+  canChooseFolder: boolean;
+}
+
 export const DEFAULT_CACHE_LIMIT_BYTES = 20 * 1024 * 1024 * 1024;
 
 /**
@@ -420,7 +516,11 @@ export type ShellCapability =
   /** `LaunchRequest.fullscreen` is honoured, so a page offering the choice for
    *  its own player can offer it for a native launch too. Only the built-in
    *  RetroArch path can act on it. */
-  | "launch-fullscreen";
+  | "launch-fullscreen"
+  /** `getEmulatorOverview`, `setPlatformEmulator`, `rescanEmulators`,
+   *  `locateRetroArch` and `chooseEmulatorFolder` exist, so the page can show
+   *  which emulator each platform launches with and let the user change it. */
+  | "emulator-settings";
 
 // The list itself lives in the preload, which is the only file that ships it:
 // a sandboxed preload cannot import a value, so it cannot read one from here.
@@ -444,4 +544,22 @@ export interface RommNativeBridge {
   /** Subscribe to launch progress. Returns an unsubscribe function. */
   onLaunchState(listener: (state: LaunchState) => void): () => void;
   openSettings(): Promise<void>;
+  /** What this machine has installed and what each platform would launch with,
+   *  for the platforms asked about. */
+  getEmulatorOverview(
+    queries: PlatformSupportQuery[],
+  ): Promise<EmulatorOverview>;
+  /** Pick what a platform launches with, or `null` to go back to Auto. */
+  setPlatformEmulator(
+    platformSlug: string,
+    choice: PlatformEmulatorChoice | null,
+  ): Promise<void>;
+  /** Forget what was detected, so an emulator installed a moment ago is seen. */
+  rescanEmulators(): Promise<void>;
+  /** Ask for RetroArch's executable with the system's file picker. True when one
+   *  was chosen and saved. */
+  locateRetroArch(): Promise<boolean>;
+  /** Ask for a frontend's emulator folder (RetroBat, ES-DE, EmuDeck). True when
+   *  one was chosen and saved. */
+  chooseEmulatorFolder(): Promise<boolean>;
 }

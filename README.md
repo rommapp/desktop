@@ -209,6 +209,7 @@ settled on is in the log whenever the settings are opened.
 | `useDetectedEmulators`     | `true`             | Use [detected](#detected-standalone-emulators) PCSX2, Dolphin, RPCS3, Cemu       |
 | `offerStandaloneInstall`   | `true`             | Offer to fetch those when they are missing                                       |
 | `emulators`                | none               | [Your own platform-to-command rows](#your-own-emulator-rows)                     |
+| `platformEmulators`        | none               | [Your pick per platform](#choosing-an-emulator-per-platform), written by RomM's settings page |
 | `emulatorsBasePath`        | none               | [A frontend's emulator folder](#frontend-emulator-folders), and the root for relative `command` values |
 | `standaloneDataPaths`      | none               | [A standalone emulator's user folder](#standalone-emulator-saves), by id         |
 | `libraryPath`              | none               | [Library root](#local-library), to launch in place instead of downloading        |
@@ -370,6 +371,44 @@ Two things the shell cannot do for you. RetroAchievements wants Dolphin 2407-68
 or newer for GameCube (2603a for Wii) with "Enable Dual Core (speedup)" off. And
 RPCS3 boots a single file, so a PS3 title RomM keeps as a folder downloads as an
 archive it cannot boot.
+
+### Choosing an emulator per platform
+
+RomM's **Settings > Desktop emulators** page, shown only inside this app, lists
+what this machine has installed and what each platform will launch with, and why:
+Auto, your pick, or a row you wrote in the config file. Choosing something there
+is stored under `platformEmulators`, keyed by platform slug:
+
+```json
+{
+  "platformEmulators": {
+    "ps2": { "kind": "standalone", "emulatorId": "pcsx2" },
+    "snes": { "kind": "retroarch", "core": "bsnes" }
+  }
+}
+```
+
+A platform with no entry is on **Auto**, so it keeps following what you install.
+The order for one platform is:
+
+1. A row for it under `emulators`, which always wins. The page shows the row and
+   offers no choice that could not take effect.
+2. Your pick. A standalone emulator is used even with `useDetectedEmulators` off.
+   RetroArch skips a detected standalone emulator and a `*` row, and the core you
+   picked goes ahead of `preferredCores`. A standalone emulator you picked that is
+   not installed does not fail the launch: the platform launches as on Auto, and
+   the page says the pick is waiting for an install.
+3. A detected standalone emulator, then a `*` row, then RetroArch, as before.
+
+A pick names an emulator and never a path or an argument, so the page cannot make
+the shell run anything the config file does not already say it may. A core name
+has to pass the same check as everywhere else, and an emulator has to be one that
+serves the platform; a hand-edited entry that fails either is ignored. Custom
+commands and their arguments stay in `emulators`.
+
+"Locate RetroArch" on that page saves `retroarchPath`, and "Choose an emulator
+folder" saves `emulatorsBasePath` (Windows only, see
+[frontend folders](#frontend-emulator-folders)).
 
 ### Your own emulator rows
 
