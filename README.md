@@ -1,7 +1,7 @@
 # RomM Desktop
 
 > [!WARNING]
-> This project is no longer maintained. Try
+> This project is no longer maintained, try
 > [RomP](https://github.com/RompEmu/RomP) instead.
 
 A desktop shell for [RomM](https://github.com/rommapp/romm) that runs your
